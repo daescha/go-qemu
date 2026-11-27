@@ -177,7 +177,8 @@ func (mon *SocketMonitor) listen(r io.Reader, events chan<- Event, stream chan<-
 	for scanner.Scan() {
 		var e Event
 
-		b := scanner.Bytes()
+		// The scanner reuses its buffer on the next Scan, so the message is copied before it leaves this loop.
+		b := append([]byte(nil), scanner.Bytes()...)
 		if err := json.Unmarshal(b, &e); err != nil {
 			continue
 		}

@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestSocketMonitorConnectDisconnect(t *testing.T) {
@@ -258,4 +259,25 @@ type errReader struct {
 
 func (r *errReader) Read(b []byte) (int, error) {
 	return 0, r.err
+}
+
+func TestSocketMonitorRunReplyOutlivesTheNextMessage(t *testing.T) {
+	mon, w, done := testSocket(t)
+	defer done()
+
+	// Messages over half the scanner's initial buffer make it move the next message to the buffer's start.
+	reply := `{"return":"` + strings.Repeat("a", 3000) + `"}`
+	go func() {
+		_ = json.NewDecoder(w.(net.Conn)).Decode(&Command{})
+		_, _ = io.WriteString(w, reply+"\n"+`{"event":"`+strings.Repeat("b", 3000)+`"}`+"\n")
+	}()
+	got, err := mon.Run([]byte(`{"execute":"query-status"}`))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	time.Sleep(100 * time.Millisecond)
+
+	if string(got) != reply {
+		t.Fatalf("reply was overwritten: got %.40s...", got)
+	}
 }
