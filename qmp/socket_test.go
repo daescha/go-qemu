@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestSocketMonitorConnectDisconnect(t *testing.T) {
@@ -258,4 +259,30 @@ type errReader struct {
 
 func (r *errReader) Read(b []byte) (int, error) {
 	return 0, r.err
+}
+
+func TestSocketMonitorKeepsEventSentWithHandshakeReply(t *testing.T) {
+	sc, tc := net.Pipe()
+	mon := &SocketMonitor{c: sc, listeners: new(int32)}
+
+	go func() {
+		_ = json.NewEncoder(tc).Encode(banner{})
+		_ = json.NewDecoder(tc).Decode(&Command{})
+		_, _ = io.WriteString(tc, `{"return":{}}`+"\n"+`{"event":"STOP"}`+"\n")
+	}()
+	if err := mon.Connect(); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	events, _ := mon.Events(context.Background())
+
+	select {
+	case e := <-events:
+		if e.Event != "STOP" {
+			t.Fatalf("unexpected event: %q", e.Event)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("event sent with the handshake reply was lost")
+	}
+	_ = tc.Close()
+	_ = mon.Disconnect()
 }

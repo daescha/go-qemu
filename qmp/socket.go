@@ -150,7 +150,8 @@ func (mon *SocketMonitor) Connect() error {
 	// events
 	events := make(chan Event)
 	stream := make(chan streamResponse)
-	go mon.listen(mon.c, events, stream)
+	// The decoder may hold bytes read past the handshake reply, so the listener reads those first.
+	go mon.listen(io.MultiReader(dec.Buffered(), mon.c), events, stream)
 
 	mon.events = events
 	mon.stream = stream
