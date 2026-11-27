@@ -27,6 +27,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestSocketMonitorConnectDisconnect(t *testing.T) {
@@ -258,4 +259,32 @@ type errReader struct {
 
 func (r *errReader) Read(b []byte) (int, error) {
 	return 0, r.err
+}
+
+func TestSocketMonitorRunReturnsWhileEventsAreUnread(t *testing.T) {
+	mon, w, done := testSocket(t)
+	events, _ := mon.Events(context.Background())
+
+	go func() {
+		_ = json.NewDecoder(w.(net.Conn)).Decode(&Command{})
+		_, _ = io.WriteString(w, `{"event":"JOB_STATUS_CHANGE"}`+"\n"+`{"return":{}}`+"\n")
+	}()
+	ran := make(chan error, 1)
+	go func() {
+		_, err := mon.Run([]byte(`{"execute":"blockdev-backup"}`))
+		ran <- err
+	}()
+
+	select {
+	case err := <-ran:
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Run blocked behind an unread event")
+	}
+	if e := <-events; e.Event != "JOB_STATUS_CHANGE" {
+		t.Fatalf("unexpected event: %q", e.Event)
+	}
+	done()
 }
