@@ -149,9 +149,11 @@ func (mon *SocketMonitor) Connect() error {
 	// Initialize socket listener for command responses and asynchronous
 	// events
 	events := make(chan Event)
+	queued := make(chan Event)
 	stream := make(chan streamResponse)
 	// The decoder may hold bytes read past the handshake reply, so the listener reads those first.
-	go mon.listen(io.MultiReader(dec.Buffered(), mon.c), events, stream)
+	go mon.queue(queued, events)
+	go mon.listen(io.MultiReader(dec.Buffered(), mon.c), queued, stream)
 
 	mon.events = events
 	mon.stream = stream
@@ -199,6 +201,35 @@ func (mon *SocketMonitor) listen(r io.Reader, events chan<- Event, stream chan<-
 
 	if err := scanner.Err(); err != nil {
 		stream <- streamResponse{err: err}
+	}
+}
+
+// queue passes events from in to out in order, holding them so the listener never blocks on a slow reader.
+func (mon *SocketMonitor) queue(in <-chan Event, out chan<- Event) {
+	defer close(out)
+
+	var pending []Event
+	for in != nil || len(pending) > 0 {
+		if in == nil && atomic.LoadInt32(mon.listeners) == 0 {
+			return
+		}
+
+		var send chan<- Event
+		var next Event
+		if len(pending) > 0 {
+			send, next = out, pending[0]
+		}
+
+		select {
+		case e, ok := <-in:
+			if !ok {
+				in = nil
+				continue
+			}
+			pending = append(pending, e)
+		case send <- next:
+			pending = pending[1:]
+		}
 	}
 }
 
